@@ -1,0 +1,268 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── WORKFLOW ───────────────────────────────────────────────────────────────
+model WorkflowJob {
+  id          String   @id @default(cuid())
+  type        String   // RESEARCH, ENRICH, SCORE, GENERATE, CAMPAIGN
+  status      String   @default("PENDING") // PENDING, RUNNING, WAITING_REVIEW, COMPLETED, FAILED
+  checkpoint  Bytes?
+  progress    Int      @default(0)
+  currentNode String?
+  agentLogs   Json?
+  input       Json
+  output      Json?
+  error       String?
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime @default(now())
+
+  @@index([status])
+  @@index([type])
+}
+
+// ─── COMPANY ────────────────────────────────────────────────────────────────
+model Company {
+  id        String   @id @default(cuid())
+  domain    String?  @unique
+  name      String
+  industry  String?
+  size      String?  // "1-10", "11-50", etc.
+  location  String?
+  city     String?
+  state    String?
+  country  String?
+  // No-website signal
+  hasWebsite Boolean @default(true)
+  // Enrichment
+  techStack   Json?
+  socialLinks Json?
+  reviews     Json?  // { google: {...}, yelp: {...}, g2: {...} }
+  metadata    Json?
+  // Crunchbase / funding
+  fundingStage   String?
+  lastFundingDate DateTime?
+  lastFundingAmount String?
+  // License info (for contractors)
+  licenseNumber String?
+  licenseStatus String?
+  licenseState  String?
+  // Crunchbase
+  crunchbaseUrl String?
+  linkedinUrl   String?
+  crunchbaseId  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  signals    Signal[]
+  leads      Lead[]
+  @@index([domain])
+  @@index([industry])
+  @@index([hasWebsite])
+}
+
+// ─── SIGNAL ────────────────────────────────────────────────────────────────
+model Signal {
+  id         String   @id @default(cuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  type        String   // SignalType enum values
+  source      String   // crunchbase, bing_places, yelp, reddit, g2, etc.
+  sourceUrl   String?
+  headline    String
+  summary     String?
+  detectedAt  DateTime
+  confidence  Float    // 0-1
+  urgency     Float    // 0-1
+  warmthScore Float    // calculated
+  rawData     Json?
+  createdAt   DateTime @default(now())
+
+  conversions SignalConversion[]
+  leadSignals LeadSignal[]
+
+  @@index([type, detectedAt])
+  @@index([companyId])
+  @@index([warmthScore])
+}
+
+// ─── LEAD ─────────────────────────────────────────────────────────────────
+model Lead {
+  id         String   @id @default(cuid())
+  companyId  String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  firstName  String?
+  lastName   String?
+  title      String?
+  seniority  String?  // C-suite, VP, Director, Manager, IC
+  department String?
+  emailWork  String?
+  emailPersonal String?
+  emailStatus String  @default("unverified") // unverified, valid, invalid, bounced
+  phone      String?
+  phoneType  String? // mobile, landline
+  linkedinUrl String?
+  linkedinId  String?
+  // Scores
+  icpFitScore     Int @default(0)
+  signalScore      Int @default(0)
+  engagementScore  Int @default(0)
+  compositeScore   Int @default(0)
+  warmthTier       String @default("COLD") // ICE_COLD, COLD, WARM, HOT, ON_FIRE
+  // Status
+  status           String @default("NEW")
+  lastContactedAt  DateTime?
+  lastEmailSentAt   DateTime?
+  lastReplyAt      DateTime?
+  // Rich research data
+  researchData     Json?
+  // External IDs
+  hunterId    String?
+  rocketreachId String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  contents      GeneratedContent[]
+  campaignLeads CampaignLead[]
+  emailEvents  EmailEvent[]
+  signals      LeadSignal[]
+
+  @@index([compositeScore, warmthTier])
+  @@index([status])
+  @@index([emailStatus])
+  @@index([warmthTier])
+}
+
+// ─── LEAD <-> SIGNAL join ────────────────────────────────────────────────
+model LeadSignal {
+  leadId   String
+  lead     Lead   @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  signalId  String
+  signal   Signal @relation(fields: [signalId], references: [id], onDelete: Cascade)
+
+  @@id([leadId, signalId])
+}
+
+// ─── GENERATED CONTENT ────────────────────────────────────────────────────
+model GeneratedContent {
+  id          String   @id @default(cuid())
+  leadId      String
+  lead        Lead    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  type        String   // EMAIL, LINKEDIN_REQ, LINKEDIN_DM, SMS, VOICEMAIL
+  content     String   @db.Text
+  subjectLine String?
+  variantOf   String?  // ID of content this is a variant of
+  abVariant   String?  // A, B, C, D
+  qualityScore Int?
+  approved    Boolean  @default(false)
+  approvedAt  DateTime?
+  usedInCampaign String?
+  styleVersion Int     @default(1)
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  @@index([leadId, approved])
+}
+
+// ─── CAMPAIGN ──────────────────────────────────────────────────────────────
+model Campaign {
+  id       String @id @default(cuid())
+  name     String
+  status   String @default("DRAFT") // DRAFT, ACTIVE, PAUSED, COMPLETED
+  icpConfig    Json  // { industries: [], size: [], location: [], channels: [] }
+  channels     Json  // ["email", "linkedin", "sms"]
+  tone         String @default("friendly") // formal, casual, friendly
+  styleProfileId String?
+  sendingDomains Json // [{ domain, warmupStatus, dailyLimit }]
+  smtpConfig    Json? // encrypted SMTP credentials
+  dailyVolumeLimit Int?
+  sequenceSteps  Json  // [{ step: 1, channel: "email", delayDays: 0, ... }]
+  memoryRef     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  leads CampaignLead[]
+
+  @@index([status])
+}
+
+// ─── CAMPAIGN LEAD ────────────────────────────────────────────────────────
+model CampaignLead {
+  id          String   @id @default(cuid())
+  campaignId  String
+  campaign    Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  leadId      String
+  lead        Lead    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  sequenceStep Int      @default(0)
+  status      String   @default("PENDING") // PENDING, SENT, DELIVERED, OPENED, REPLIED, BOUNCED, UNSUBSCRIBED
+  contentId   String?
+  sentAt      DateTime?
+  deliveredAt DateTime?
+  openedAt    DateTime?
+  repliedAt   DateTime?
+  messageId   String?
+  channel     String   @default("email") // email, linkedin, sms, voicemail
+  abVariant   String?
+
+  @@unique([campaignId, leadId])
+  @@index([campaignId, status])
+}
+
+// ─── EMAIL EVENTS ────────────────────────────────────────────────────────
+model EmailEvent {
+  id         String   @id @default(cuid())
+  leadId     String
+  lead       Lead    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  campaignId String?
+  eventType  String   // SENT, DELIVERED, OPENED, CLICKED, REPLIED, BOUNCED, UNSUBSCRIBED
+  timestamp  DateTime @default(now())
+  metadata   Json?
+
+  @@index([leadId, eventType])
+  @@index([campaignId])
+}
+
+// ─── SIGNAL CONVERSION ────────────────────────────────────────────────────
+model SignalConversion {
+  id          String   @id @default(cuid())
+  signalId    String
+  signal      Signal   @relation(fields: [signalId], references: [id], onDelete: Cascade)
+  leadId     String?
+  campaignId String?
+  converted  Boolean  @default(false)
+  revenue    Float?
+  convertedAt DateTime?
+  notes      String?
+  createdAt  DateTime @default(now())
+
+  @@index([signalId])
+}
+
+// ─── CONTENT STYLE ────────────────────────────────────────────────────────
+model ContentStyle {
+  id              String @id @default(cuid())
+  name            String
+  voice           String?
+  openingPatterns Json?
+  sentenceLength  String?
+  vocabularyLevel String?
+  closingPatterns Json?
+  sampleCount     Int @default(0)
+  samples        Json // [{ text, extracted_features }]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ─── SETTINGS ───────────────────────────────────────────────────────────
+model Setting {
+  id    String @id @default(cuid())
+  key   String @unique
+  value Json
+  updatedAt DateTime @updatedAt
+}

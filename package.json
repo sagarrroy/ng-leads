@@ -1,0 +1,27 @@
+{
+  "name": "vibe-lead-generator",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --filter app dev",
+    "build": "pnpm --filter app build",
+    "db:push": "pnpm --filter app prisma db push",
+    "db:studio": "pnpm --filter app prisma studio",
+    "lint": "pnpm --filter app lint",
+    "type-check": "pnpm tsc --noEmit",
+    "install:python": "uv sync --directory packages/core && uv sync --directory mcp-server",
+    "core:dev": "cd packages/core && uv run uvicorn vibe_core.api:app --host 0.0.0.0 --port 8000 --reload",
+    "mcp:dev": "cd mcp-server && uv run fastmcp dev src/__init__.py",
+    "mcp:dev:stdio": "cd mcp-server && uv run fastmcp run src/__init__.py",
+    "db:generate": "pnpm --filter app prisma generate"
+  },
+  "packageManager": "pnpm@9.0.0",
+  "workspaces": [
+    "packages/types",
+    "app"
+  ],
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  }
+}
